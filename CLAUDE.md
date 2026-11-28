@@ -15,7 +15,7 @@ npm start       # serve production build
 npm run lint    # next lint (eslint 8, next/core-web-vitals + next/typescript)
 ```
 
-There are no tests. Requires a `.env` with `DB_USER`, `DB_PASSWORD`, `DB_SERVER`, `DB_PORT`, `DB_DATABASE` (SQL Server via `mssql`), plus `TZ=UTC` and `NEXT_PUBLIC_PRIMARY_COLOR` / `NEXT_PUBLIC_SECONDARY_COLOR` / `NEXT_PUBLIC_DONE_COLOR`. Without a reachable database the app renders a connection error; there is no mock mode.
+There is no test framework: pure logic and data access are checked with standalone sanity scripts in `scripts/`, run with `npx -y tsx scripts/<name>.ts`. Requires a `.env` with `DB_USER`, `DB_PASSWORD`, `DB_SERVER`, `DB_PORT`, `DB_DATABASE` (SQL Server via `mssql`), plus `TZ=UTC` and `NEXT_PUBLIC_PRIMARY_COLOR` / `NEXT_PUBLIC_SECONDARY_COLOR` / `NEXT_PUBLIC_DONE_COLOR`. Without a reachable database the app renders a connection error; there is no mock mode.
 
 ## Architecture
 
@@ -132,6 +132,38 @@ Chrome documentado en `en Raiz/Instrucciones.txt`); un lector USB/bluetooth func
 siempre con Enter en el buscador. Lógica pura de deltas/valorizado en
 `src/utils/conteoInventario.ts`, con sanidad en `scripts/test-conteoInventario.ts`
 (`npx -y tsx`). Spec: `docs/superpowers/specs/2026-08-30-kds-inventario-conteo-design.md`.
+
+### Órdenes de compra (2026-11)
+
+`InventarioApp` suma las pestañas Conteos / Solicitar / Por llegar solo con `Configuraciones.ModoOrdenesCompra`
+1 (un solo local: solicita cualquiera) o 2 (sucursal: solicitan 1/7); reciben 1/7/8, y con el módulo activo
+`/api/inventario/sesion` deja entrar a cualquier usuario activo. Las tablas (`OrdenesCompra`, `DetallesOrdenCompra`,
+`ProductosProveedores`, `PeriodosAbastecimiento`, `ProductosMinMaxPeriodo`) son del POS: el KDS **no las crea ni
+altera**. `getConfigOrdenes` (`src/actions/inventario/ordenes/config.ts`) mira `OBJECT_ID`/`COL_LENGTH`: sin ellas,
+modo 0/3 o error 208, módulo apagado e inventario igual que antes. El KDS escribe solo el alta, edición y anulación de
+`Solicitada`, las líneas de recepción y `Emitida → Recibida`; `Atendida`, `Emitida`, `Ingresada` y el stock son de
+Restotech. Transiciones con `UPDATE ... WHERE Estado='<origen>'` (0 filas = 409). Sin costos en ningún payload; quien
+no es 1/7 recibe stock, mínimo, máximo y sugerido en `null`.
+
+- **Doble envío.** `crearSolicitud` toma `sp_getapplock` por usuario+almacén **dentro de la transacción** (así un
+  reenvío espera al original y ve sus filas) y compara contra lo enviado en los últimos 60 min **por lote** (órdenes con
+  la misma `FechaSolicitud`): un envío se parte en una orden por origen, así que solo el lote entero equivale al pedido.
+  Si coincide devuelve los ids existentes con `duplicada: true`. `editarSolicitud` rechaza agregar un insumo de otro
+  origen de entrega. `GET /api/inventario/ordenes/almacenes` existe porque `/api/inventario/almacenes` exige rol de
+  conteo y en modo 1 cualquier usuario solicita.
+- **Solicitud automática.** Se dispara en `POST /api/inventario/conteos/[id]/aplicar` después de `aplicarConteo`, fuera
+  de su transacción: si falla, el ajuste queda aplicado y la respuesta trae `solicitudesError`. Reemplaza **por
+  producto**: borra de las automáticas `Solicitada` del almacén las líneas de lo que contó el conteo nuevo y anula las
+  que quedan vacías; manuales y emitidas no se tocan. Idempotente por `AjusteID`.
+- **Recepción.** `PUT .../ordenes/[id]/lineas` y `POST .../ordenes/[id]/recibir` responden 409 solo si la orden ya no
+  está `Emitida`, 400 para datos inválidos u observación faltante; ninguno de los dos se reintenta.
+- **Cola de reintento genérica.** `src/hooks/colaReintento.ts` (clase con reloj inyectable, probada por
+  `scripts/test-colaReintento.ts`) y `useColaReintento` la envuelve: envíos en fila, reagenda hasta vaciar, se detiene
+  al desmontar. `CapturaConteo.tsx` conserva su propia cola sin esos arreglos: su backoff se detiene tras el primer
+  reintento fallido.
+- **Pruebas.** `npx -y tsx scripts/test-ordenesCompra.ts` (lógica pura), `npx -y tsx scripts/test-colaReintento.ts` y
+  `KDS_E2E_DB=ControlConsumoPrueba<X> npx -y tsx scripts/test-ordenesE2E.ts` (datos; crea tablas, por eso se niega a
+  correr fuera de una base `ControlConsumoPrueba*`). Spec: `docs/superpowers/specs/2026-11-27-ordenes-compra-design.md`.
 
 ### Snooze and highlight
 

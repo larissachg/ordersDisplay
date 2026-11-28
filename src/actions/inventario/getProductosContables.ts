@@ -3,7 +3,7 @@ import { getPool } from '../db'
 import { ProductoContable } from '@/interfaces/Inventario'
 
 // Filtro compartido: productos "hoja", igual que frmEntAjustes del POS.
-const FILTRO_CONTABLES = 'p.Borrado = 0 AND p.TienePreparacion = 0 AND p.esCombo = 0'
+export const FILTRO_CONTABLES = 'p.Borrado = 0 AND p.TienePreparacion = 0 AND p.esCombo = 0'
 
 // Expresion de NoVendibles con guard: la columna puede no existir en POS viejos.
 async function exprNoVendibles(pool: {

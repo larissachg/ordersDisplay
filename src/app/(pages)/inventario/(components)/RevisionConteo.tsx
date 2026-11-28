@@ -79,6 +79,13 @@ export const RevisionConteo = ({
       return
     }
     toast.success(data.message ?? 'Listo')
+    if (accion === 'aplicar') {
+      if (data.solicitudes === 1) toast.success('Se generó 1 solicitud de pedido')
+      else if (data.solicitudes > 1) toast.success(`Se generaron ${data.solicitudes} solicitudes de pedido`)
+      if (data.solicitudesError) {
+        toast.warning('El ajuste se aplicó, pero no se pudo generar la solicitud. Cargala a mano.')
+      }
+    }
     if (accion === 'reabrir') onReabierto()
     else await cargar()
   }
